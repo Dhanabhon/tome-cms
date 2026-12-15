@@ -4,13 +4,36 @@ import test from 'node:test';
 import { z } from 'zod';
 
 import { adminErrorResponse, HttpError } from '../../src/server/http/errors';
-import { parseJson } from '../../src/server/http/json';
+import { parseJson, readJsonBody } from '../../src/server/http/json';
 
 const schema = z.object({ name: z.string().min(1) }).strict();
 const request = (body: string, contentType = 'application/json') => new Request('http://localhost/api/admin/test', {
   method: 'POST',
   headers: { 'content-type': contentType },
   body,
+});
+
+test('JSON body limits count UTF-8 bytes and stop reading an oversized stream', async () => {
+  const json = '{"name":"ไทย"}';
+  const bytes = Buffer.byteLength(json);
+  assert.deepEqual(await readJsonBody(request(json), bytes), { name: 'ไทย' });
+  const tooLarge = (error: unknown) => error instanceof HttpError && error.status === 413;
+  await assert.rejects(readJsonBody(request(json), bytes - 1), tooLarge);
+
+  let chunks = 0;
+  let cancelled = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      chunks++;
+      controller.enqueue(new Uint8Array(4));
+    },
+    cancel() { cancelled = true; },
+  }, { highWaterMark: 0 });
+  const init = { method: 'POST', body, duplex: 'half' as const };
+  const streamed = new Request('http://localhost/api/install/enroll', init);
+  await assert.rejects(readJsonBody(streamed, 8), tooLarge);
+  assert.equal(chunks, 3);
+  assert.equal(cancelled, true);
 });
 
 test('Admin JSON and errors stay bounded, classified, and secret-free', async () => {

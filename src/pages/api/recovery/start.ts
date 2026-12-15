@@ -8,11 +8,14 @@ import { enforceRateLimit, RateLimitExceededError } from '../../../server/auth/r
 import { consumeRecoveryCode, RecoveryCodeError } from '../../../server/auth/recovery';
 import { getSiteSettings } from '../../../server/content/site-settings';
 import { getServerEnv } from '../../../server/env';
+import { HttpError } from '../../../server/http/errors';
+import { readJsonBody } from '../../../server/http/json';
 import { senderAddress } from '../../../server/http/sender-address';
 import { guardSignIn } from '../../../server/plugins/sign-in';
 
 const configuredOrigin = new URL(getServerEnv().TOME_CMS_PUBLIC_URL).origin;
 const requestSchema = z.object({ code: z.string().trim().min(1).max(128) }).strict();
+const MAX_RECOVERY_JSON_BYTES = 4 * 1024;
 
 function problem(request: Request, status: number, title: string, detail: string, requestId: string, code?: string): Response {
   return Response.json({ type: 'about:blank', title, status, detail, instance: new URL(request.url).pathname, requestId, ...(code ? { code } : {}) }, {
@@ -49,8 +52,11 @@ export const POST: APIRoute = async ({ clientAddress, request }) => {
     }
     let body: unknown;
     try {
-      body = await request.json();
-    } catch {
+      body = await readJsonBody(request, MAX_RECOVERY_JSON_BYTES);
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 413) {
+        return problem(request, 413, 'Content too large', error.message, requestId);
+      }
       return problem(request, 400, 'Recovery failed', 'Check the recovery code and try again.', requestId);
     }
     const parsed = requestSchema.safeParse(body);

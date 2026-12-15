@@ -4,7 +4,7 @@ import { z } from 'zod';
 
 import { EnrollmentContextError, hashEnrollmentContext, verifyEnrollmentContext } from '../../../server/auth/context';
 import { consumeEnrollment } from '../../../server/auth/enrollment';
-import { installationInputSchema, installedDescription } from '../../../server/auth/installation';
+import { installationInputSchema, installedDescription, MAX_INSTALLATION_JSON_BYTES } from '../../../server/auth/installation';
 import { assertSameOrigin } from '../../../server/auth/origin';
 import { enforceRateLimit, RateLimitExceededError } from '../../../server/auth/rate-limit';
 import { storeRecoveryCodes } from '../../../server/auth/recovery';
@@ -12,6 +12,8 @@ import { getSession } from '../../../server/auth/session';
 import { insertDefaultCategory } from '../../../server/content/categories';
 import { db } from '../../../server/db/client';
 import { getServerEnv } from '../../../server/env';
+import { HttpError } from '../../../server/http/errors';
+import { readJsonBody } from '../../../server/http/json';
 import { senderAddress } from '../../../server/http/sender-address';
 
 const requestSchema = installationInputSchema.extend({
@@ -23,7 +25,7 @@ const configuredOrigin = new URL(env.TOME_CMS_PUBLIC_URL).origin;
 const responseHeaders = { 'Cache-Control': 'no-store' };
 
 class FinalizationError extends Error {
-  constructor(readonly status: 400 | 401 | 409, message: string) {
+  constructor(readonly status: 400 | 401 | 409 | 413, message: string) {
     super(message);
   }
 }
@@ -48,8 +50,9 @@ export const POST: APIRoute = async ({ clientAddress, request }) => {
 
     let body: unknown;
     try {
-      body = await request.json();
-    } catch {
+      body = await readJsonBody(request, MAX_INSTALLATION_JSON_BYTES);
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 413) throw new FinalizationError(413, error.message);
       throw new FinalizationError(400, 'Installation details must be valid JSON.');
     }
     const parsed = requestSchema.safeParse(body);

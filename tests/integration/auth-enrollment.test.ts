@@ -23,6 +23,29 @@ test('passkey and installer database contract', async (context) => {
   await migrateToLatest();
   assert.deepEqual(await pendingMigrationNames(), []);
 
+  await context.test('setup and recovery reject oversized JSON before checking fields', async () => {
+    const routes = [
+      ['/api/install/enroll', (await import('../../src/pages/api/install/enroll')).POST, 24 * 1024],
+      ['/api/install/finalize', (await import('../../src/pages/api/install/finalize')).POST, 24 * 1024],
+      ['/api/recovery/start', (await import('../../src/pages/api/recovery/start')).POST, 4 * 1024],
+    ] as const;
+    for (const [path, post, maxBytes] of routes) {
+      const submit = (body: string) => post({
+        clientAddress: '203.0.113.49',
+        request: new Request(`http://localhost:4321${path}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:4321' },
+          body,
+        }),
+      } as Parameters<typeof post>[0]);
+      const acceptedSize = await submit('{}' + ' '.repeat(maxBytes - 2));
+      assert.equal(acceptedSize.status, 400, `${path} validates fields at the byte limit`);
+      const oversized = await submit('{}' + ' '.repeat(maxBytes - 1));
+      assert.equal(oversized.status, 413, `${path} rejects bodies above the byte limit`);
+      assert.equal(oversized.headers.get('cache-control'), 'no-store');
+    }
+  });
+
   await context.test('vendor columns, defaults, keys, indexes and foreign keys match pinned metadata', async () => {
     const { auth } = await import('../../src/server/auth/config');
     assert.equal(auth.options.database, pool);

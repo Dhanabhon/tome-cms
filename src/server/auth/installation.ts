@@ -4,6 +4,9 @@ import { z } from 'zod';
 
 import { RESERVED_ADMIN_PATHS } from '../../lib/admin';
 
+// Allow for the largest enrollment fields even when JSON uses Unicode escapes.
+export const MAX_INSTALLATION_JSON_BYTES = 24 * 1024;
+
 export const adminPathSchema = z.string().trim()
   .regex(/^\/[a-z0-9][a-z0-9-]{1,39}$/)
   .refine((path) => !RESERVED_ADMIN_PATHS.has(path), 'This path is reserved.');

@@ -5,12 +5,14 @@ import { sql } from 'kysely';
 import { z } from 'zod';
 
 import { createEnrollment } from '../../../server/auth/enrollment';
-import { installationInputSchema, installationTokenMatches } from '../../../server/auth/installation';
+import { installationInputSchema, installationTokenMatches, MAX_INSTALLATION_JSON_BYTES } from '../../../server/auth/installation';
 import { assertSameOrigin, isSupportedPasskeyOrigin } from '../../../server/auth/origin';
 import { enforceRateLimit, RateLimitExceededError } from '../../../server/auth/rate-limit';
 import { db } from '../../../server/db/client';
 import { getServerEnv } from '../../../server/env';
 import { checkReadiness } from '../../../server/health';
+import { HttpError } from '../../../server/http/errors';
+import { readJsonBody } from '../../../server/http/json';
 import { senderAddress } from '../../../server/http/sender-address';
 
 const requestSchema = installationInputSchema.extend({
@@ -22,7 +24,7 @@ const publicUrl = new URL(env.TOME_CMS_PUBLIC_URL);
 const responseHeaders = { 'Cache-Control': 'no-store' };
 
 class InstallRequestError extends Error {
-  constructor(readonly status: 400 | 401 | 409 | 503, message: string) {
+  constructor(readonly status: 400 | 401 | 409 | 413 | 503, message: string) {
     super(message);
   }
 }
@@ -47,8 +49,9 @@ export const POST: APIRoute = async ({ clientAddress, request }) => {
 
     let body: unknown;
     try {
-      body = await request.json();
-    } catch {
+      body = await readJsonBody(request, MAX_INSTALLATION_JSON_BYTES);
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 413) throw new InstallRequestError(413, error.message);
       throw new InstallRequestError(400, 'Installation details must be valid JSON.');
     }
     const parsed = requestSchema.safeParse(body);
