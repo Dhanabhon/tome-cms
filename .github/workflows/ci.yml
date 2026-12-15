@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
+  checks:
     # Pinned rather than ubuntu-latest, which becomes Ubuntu 26 from 19 October 2026. The
     # browser tests install Chromium's system libraries with --with-deps, which knows a
     # fixed list of distributions, and a new one can arrive before the Playwright that
@@ -76,15 +76,50 @@ jobs:
           docker build -t tomecms-ci .
           npm run check:inventory -- tomecms-ci
 
-      # The browser gate ran nowhere until 2026-09-20, which is how a sign-in that could
-      # never succeed passed check, test:unit, build and the integration suite on its way
-      # out. passkey-sign-in brings up its own disposable Postgres and SeaweedFS the same
-      # way the integration suite does.
+  browser:
+    name: Browser (${{ matrix.project }} ${{ matrix.shard }}/${{ matrix.total }})
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      # Keep one Playwright worker per runner because specs share fixture ports.
+      # Desktop has most of the runnable tests, so shard it separately from mobile.
+      matrix:
+        include:
+          - project: desktop
+            shard: 1
+            total: 3
+          - project: desktop
+            shard: 2
+            total: 3
+          - project: desktop
+            shard: 3
+            total: 3
+          - project: mobile
+            shard: 1
+            total: 1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0 (node24)
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
       - name: Run browser tests
-        run: npm run test:e2e
+        env:
+          PROJECT: ${{ matrix.project }}
+          SHARD: ${{ matrix.shard }}/${{ matrix.total }}
+        run: npm run test:e2e -- --project="$PROJECT" --shard="$SHARD"
 
       # A browser test that fails only here leaves its trace, so it can be read instead of
       # guessed at: open it with `npx playwright show-trace`.
@@ -92,6 +127,23 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: browser-test-results
+          name: browser-test-results-${{ matrix.project }}-${{ matrix.shard }}
           path: test-results/
           retention-days: 14
+
+  # Keep the required status check stable and gate it on all browser shards and checks.
+  verify:
+    if: ${{ always() }}
+    needs: [checks, browser]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Require all CI jobs to pass
+        env:
+          CHECKS_RESULT: ${{ needs.checks.result }}
+          BROWSER_RESULT: ${{ needs.browser.result }}
+        run: |
+          if [[ "$CHECKS_RESULT" != success || "$BROWSER_RESULT" != success ]]; then
+            printf 'checks: %s, browser: %s\n' "$CHECKS_RESULT" "$BROWSER_RESULT" >&2
+            exit 1
+          fi
