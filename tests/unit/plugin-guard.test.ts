@@ -58,7 +58,7 @@ test('the guard stands on the recovery code, after the rate limit and before the
   const start = read('src/pages/api/recovery/start.ts');
   const limit = start.indexOf("enforceRateLimit('recovery'");
   const guard = start.indexOf('guardSignIn(');
-  const code = start.indexOf('request.json()');
+  const code = start.indexOf('readJsonBody(request,');
   assert.ok(limit > 0 && limit < guard && guard < code, 'rate limit, then the challenge, then the code');
   assert.match(start, /token: request\.headers\.get\('X-TomeCMS-Plugin-Token'\)/);
   assert.match(start, /verdict\?\.outcome === 'refused'/);
